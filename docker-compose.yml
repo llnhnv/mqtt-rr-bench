@@ -1,0 +1,73 @@
+services:
+  emqx:
+    image: emqx/emqx:latest
+    container_name: emqx
+    ports:
+      - "1883:1883"
+      - "18083:18083"   # dashboard
+    environment:
+      - EMQX_LOG__CONSOLE_HANDLER__LEVEL=warning
+      - EMQX_LISTENER__TCP__DEFAULT__ACCEPTORS=64
+      - EMQX_LISTENER__TCP__DEFAULT__MAX_CONNECTIONS=200000
+    healthcheck:
+      test: ["CMD", "emqx", "ctl", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build: ./worker
+    container_name: worker
+    depends_on:
+      emqx:
+        condition: service_healthy
+    environment:
+      - MQTT_BROKER=tcp://emqx:1883
+      - MQTT_SUB=req/+
+      - MQTT_QOS=0
+
+      - WORKERS=16
+      - QUEUE_CAP=200000
+
+      # health|sleep|cpu
+      - MODE=health
+      - SLEEP_MS=2
+      - CPU_WORK=2000
+
+      - METRICS_PORT=8080
+      - PPROF_PORT=6060
+    ports:
+      - "8080:8080"
+      - "6060:6060"
+
+  loadgen:
+    build: ./loadgen
+    depends_on:
+      emqx:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    environment:
+      - MQTT_BROKER=tcp://emqx:1883
+
+      # mỗi replica chạy CLIENTS clients, scale bằng --scale loadgen=N
+      - CLIENTS=10000
+      - SHARDS=128
+      - INTERVAL_MS=60000
+
+      - REQ_QOS=0
+      - RESP_QOS=0
+
+      - WARMUP_SEC=5
+      - DURATION_SEC=300
+      - MAX_INFLIGHT_PER_CLIENT=1
+
+      # Nếu để trống, loadgen tự lấy hostname container để làm prefix (unique)
+      - CLIENT_ID_PREFIX=
+      - METRICS_PORT=8090
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
+    ports:
+      - "8090-8099:8090"
